@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Pico W 智慧控制面板</title>
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --line: #334155;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --accent: #38bdf8; --on: #22c55e; --off: #64748b; --warn: #f59e0b; --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px;
+  }
+  main { max-width: 480px; margin: 0 auto; display: grid; gap: 14px; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 20px; margin: 0; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--card);
+          border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill::before { content: "●"; margin-right: 5px; color: var(--off); }
+  .pill.ok::before { color: var(--on); }
+  .pill.wait::before { color: var(--warn); }
+  .pill.bad::before { color: var(--bad); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+  .label { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .temp { font-size: 52px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .temp small { font-size: 22px; color: var(--muted); font-weight: 500; }
+  canvas { width: 100%; height: 70px; display: block; margin-top: 12px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .switch { position: relative; width: 64px; height: 36px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider-sw { position: absolute; inset: 0; background: var(--off); border-radius: 999px; transition: .2s; cursor: pointer; }
+  .slider-sw::before { content: ""; position: absolute; width: 28px; height: 28px; left: 4px; top: 4px;
+                       background: #fff; border-radius: 50%; transition: .2s; }
+  .switch input:checked + .slider-sw { background: var(--on); }
+  .switch input:checked + .slider-sw::before { transform: translateX(28px); }
+  .switch input:disabled + .slider-sw { opacity: .4; cursor: not-allowed; }
+  .big { font-size: 18px; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 32px; }
+  .pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); min-width: 48px; text-align: right; }
+  .btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 6px; }
+  button { font: inherit; border: 1px solid var(--line); background: #0b1222; color: var(--text);
+           border-radius: 10px; padding: 10px 0; cursor: pointer; }
+  button:active { transform: scale(.97); }
+  button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); font-weight: 600; padding: 10px 16px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  .field { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .field input { font: inherit; font-size: 15px; padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+                 background: #0b1222; color: var(--text); }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted);
+         max-height: 160px; overflow: auto; margin: 10px 0 0; white-space: pre-wrap; }
+  .dim { opacity: .45; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pico W 控制面板</h1>
+    <div class="pills">
+      <span id="pBroker" class="pill wait">Broker</span>
+      <span id="pDevice" class="pill">Pico</span>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="label">晶片溫度</div>
+    <div class="temp"><span id="temp">--.-</span><small> °C</small></div>
+    <canvas id="chart"></canvas>
+  </section>
+
+  <section class="card" id="ctlLed">
+    <div class="row">
+      <div>
+        <div class="big">板載 LED</div>
+        <div class="label" id="ledText" style="margin:4px 0 0">狀態未知</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="ledSw">
+        <span class="slider-sw"></span>
+      </label>
+    </div>
+  </section>
+
+  <section class="card" id="ctlPwm">
+    <div class="row">
+      <div class="big">外接 LED 亮度（GP15）</div>
+      <div class="pct" id="pwmVal">0%</div>
+    </div>
+    <input type="range" id="pwm" min="0" max="100" step="1" value="0">
+    <div class="btns">
+      <button data-v="0">關</button>
+      <button data-v="25">25%</button>
+      <button data-v="50">50%</button>
+      <button data-v="100">全亮</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>連線設定與紀錄</summary>
+      <label class="field">Broker（WebSocket 位址）
+        <input id="cfgUrl" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">主題前綴（要和 Pico 的 config.py 相同）
+        <input id="cfgBase" autocomplete="off" spellcheck="false">
+      </label>
+      <div style="margin-top:12px"><button class="primary" id="cfgSave">儲存並重新連線</button></div>
+      <pre id="log"></pre>
+    </details>
+  </section>
+</main>
+
+<script>
+const DEFAULTS = { url: "wss://broker.emqx.io:8084/mqtt", base: "gi106/69vb8h" };
+const cfg = {
+  url: localStorage.getItem("mqttUrl") || DEFAULTS.url,
+  base: localStorage.getItem("mqttBase") || DEFAULTS.base,
+};
+const $ = id => document.getElementById(id);
+const T = () => ({
+  ledSet: cfg.base + "/led/set",   ledState: cfg.base + "/led/state",
+  pwmSet: cfg.base + "/pwm/set",   pwmState: cfg.base + "/pwm/state",
+  temp:   cfg.base + "/temp",      status:   cfg.base + "/status",
+});
+
+function log(s) {
+  const t = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+  const el = $("log");
+  el.textContent = `[${t}] ${s}\n` + el.textContent.slice(0, 4000);
+}
+function pill(id, cls, text) { const p = $(id); p.className = "pill " + cls; p.textContent = text; }
+
+// ---------- 溫度折線圖 ----------
+const temps = [];
+function drawChart() {
+  const c = $("chart"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  if (temps.length < 2) return;
+  let lo = Math.min(...temps), hi = Math.max(...temps);
+  if (hi - lo < 2) { const m = (hi + lo) / 2; lo = m - 1; hi = m + 1; }
+  const x = i => i / (60 - 1) * w, y = v => h - 4 - (v - lo) / (hi - lo) * (h - 8);
+  const off = 60 - temps.length;
+  g.beginPath();
+  temps.forEach((v, i) => i ? g.lineTo(x(i + off), y(v)) : g.moveTo(x(i + off), y(v)));
+  g.strokeStyle = "#38bdf8"; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  g.lineTo(x(59), h); g.lineTo(x(off), h); g.closePath();
+  g.fillStyle = "rgba(56,189,248,.12)"; g.fill();
+}
+window.addEventListener("resize", drawChart);
+
+// ---------- MQTT ----------
+let client = null;
+let deviceOnline = false;
+
+function setControlsEnabled(on) {
+  $("ctlLed").classList.toggle("dim", !on);
+  $("ctlPwm").classList.toggle("dim", !on);
+}
+
+function connect() {
+  if (client) client.end(true);
+  deviceOnline = false; setControlsEnabled(false);
+  pill("pBroker", "wait", "Broker 連線中"); pill("pDevice", "", "Pico 未知");
+  log("連線 " + cfg.url + "，前綴 " + cfg.base);
+
+  client = mqtt.connect(cfg.url, {
+    clientId: "phone-" + Math.random().toString(16).slice(2, 10),
+    reconnectPeriod: 3000, connectTimeout: 8000, clean: true,
+  });
+
+  client.on("connect", () => {
+    pill("pBroker", "ok", "Broker 已連線");
+    log("Broker 已連線");
+    const t = T();
+    client.subscribe([t.ledState, t.pwmState, t.temp, t.status]);
+  });
+  client.on("reconnect", () => pill("pBroker", "wait", "Broker 重連中"));
+  client.on("offline",   () => pill("pBroker", "bad", "Broker 離線"));
+  client.on("error", e => { pill("pBroker", "bad", "Broker 錯誤"); log("錯誤: " + e.message); });
+
+  client.on("message", (topic, payload) => {
+    const t = T(), msg = payload.toString();
+    if (topic !== t.temp) log("← " + topic.slice(cfg.base.length) + " " + msg);
+
+    if (topic === t.status) {
+      deviceOnline = msg === "online";
+      pill("pDevice", deviceOnline ? "ok" : "bad", deviceOnline ? "Pico 上線" : "Pico 離線");
+      setControlsEnabled(deviceOnline);
+    } else if (topic === t.temp) {
+      const v = parseFloat(msg);
+      if (isNaN(v)) return;
+      $("temp").textContent = v.toFixed(1);
+      temps.push(v); if (temps.length > 60) temps.shift();
+      drawChart();
+      if (!deviceOnline) {      // 有溫度進來就代表 Pico 活著
+        deviceOnline = true; pill("pDevice", "ok", "Pico 上線"); setControlsEnabled(true);
+      }
+    } else if (topic === t.ledState) {
+      const on = msg === "ON";
+      $("ledSw").checked = on;
+      $("ledText").textContent = on ? "亮" : "暗";
+    } else if (topic === t.pwmState) {
+      const v = parseInt(msg, 10) || 0;
+      if (!dragging) $("pwm").value = v;
+      $("pwmVal").textContent = v + "%";
+    }
+  });
+}
+
+function send(topic, msg) {
+  if (!client || !client.connected) { log("尚未連上 Broker"); return; }
+  client.publish(topic, String(msg));
+  log("→ " + topic.slice(cfg.base.length) + " " + msg);
+}
+
+// ---------- 控制項 ----------
+$("ledSw").addEventListener("change", e => {
+  send(T().ledSet, e.target.checked ? "ON" : "OFF");
+  $("ledText").textContent = "等待 Pico 回應…";
+});
+
+let dragging = false, lastSent = 0, pending = null;
+function sendPwm(v, force) {
+  $("pwmVal").textContent = v + "%";
+  const now = Date.now();
+  clearTimeout(pending);
+  if (force || now - lastSent > 120) { lastSent = now; send(T().pwmSet, v); }
+  else pending = setTimeout(() => { lastSent = Date.now(); send(T().pwmSet, v); }, 120);
+}
+$("pwm").addEventListener("pointerdown", () => dragging = true);
+$("pwm").addEventListener("input", e => sendPwm(e.target.value, false));
+$("pwm").addEventListener("change", e => { dragging = false; sendPwm(e.target.value, true); });
+document.querySelectorAll(".btns button").forEach(b =>
+  b.addEventListener("click", () => { $("pwm").value = b.dataset.v; sendPwm(b.dataset.v, true); }));
+
+// ---------- 設定 ----------
+$("cfgUrl").value = cfg.url;
+$("cfgBase").value = cfg.base;
+$("cfgSave").addEventListener("click", () => {
+  cfg.url = $("cfgUrl").value.trim() || DEFAULTS.url;
+  cfg.base = $("cfgBase").value.trim().replace(/\/+$/, "") || DEFAULTS.base;
+  localStorage.setItem("mqttUrl", cfg.url);
+  localStorage.setItem("mqttBase", cfg.base);
+  temps.length = 0; drawChart();
+  connect();
+});
+
+connect();
+</script>
+</body>
+</html>
