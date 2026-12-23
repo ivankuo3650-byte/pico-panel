@@ -134,7 +134,7 @@
 
   <section class="card" id="ctlPomo">
     <div class="row">
-      <h2 style="margin:0">番茄鐘</h2>
+      <h2 style="margin:0">閱讀計時器</h2>
       <span class="phase" id="pomoPhase">未開始</span>
     </div>
     <div class="pomo" id="pomoTime" style="margin-top:12px">--:--</div>
@@ -143,7 +143,7 @@
       <button id="pomoDemo" type="button">展示 1 分</button>
       <button class="danger" id="pomoStop" type="button">停止</button>
     </div>
-    <div class="hint">時間到時，檯燈會閃爍、蜂鳴器會響，提醒你休息或回來專心。</div>
+    <div class="hint">時間到時，檯燈會閃爍、蜂鳴器會響，提醒你休息或回來繼續閱讀。</div>
   </section>
 
   <section class="card" id="ctlBuzz">
@@ -245,7 +245,7 @@ function showMode(m) {
 }
 function showPomo(s) {
   const [phase, left] = s.split(" "); const sec = parseInt(left, 10) || 0;
-  const names = { idle: "未開始", work: "專心中", break: "休息中" };
+  const names = { idle: "未開始", work: "閱讀中", break: "休息中" };
   $("pomoPhase").textContent = names[phase] || phase;
   $("pomoPhase").className = "phase " + phase;
   $("pomoTime").textContent = phase === "idle" ? "--:--" :
@@ -302,7 +302,7 @@ function connect() {
         break;
       }
       case "event": {
-        const text = { dark: "👀 光線太暗了，開燈保護眼睛吧", work_end: "🍅 專心時間結束，起來休息一下！", break_end: "💪 休息結束，回來專心囉" }[msg];
+        const text = { dark: "👀 光線太暗了，開燈保護眼睛吧", work_end: "📚 閱讀時間結束，起來休息一下！", break_end: "💪 休息結束，回來繼續閱讀囉" }[msg];
         if (text) toast(text);
         break;
       }
